@@ -10,11 +10,15 @@ let package = Package(
     products: [
         .library(name: "liquid-glass-ios-widgets", targets: ["liquid_glass_ios_widgets"])
     ],
-    dependencies: [],
+    dependencies: [
+        .package(name: "FlutterFramework", path: "../FlutterFramework")
+    ],
     targets: [
         .target(
             name: "liquid_glass_ios_widgets",
-            dependencies: [],
+            dependencies: [
+                .product(name: "FlutterFramework", package: "FlutterFramework")
+            ],
             resources: [
                 .process("PrivacyInfo.xcprivacy")
             ]

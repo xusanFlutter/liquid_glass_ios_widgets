@@ -1,3 +1,13 @@
+## 0.6.0
+
+- Migrated to Flutter 3.44: requires Flutter 3.44+ and Dart 3.12+.
+- The Swift package depends on Flutter's `FlutterFramework` package, as the
+  Flutter 3.44 plugin template does.
+- The example app uses Swift Package Manager only (CocoaPods removed), and
+  its dependencies are upgraded.
+- README explains how to set the iOS 15 deployment target in apps that use
+  Swift Package Manager.
+
 ## 0.5.0
 
 - Tabs can use images from the app's Flutter assets as icons:

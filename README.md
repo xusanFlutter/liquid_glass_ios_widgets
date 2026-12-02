@@ -18,6 +18,7 @@ glass thumb on sliders and switches, the press shimmer, and the floating tab bar
 ## Requirements
 
 - iOS only. The plugin registers only the iOS platform.
+- **Flutter 3.44+** (Dart 3.12+).
 - Building requires **Xcode 26+** (iOS 26 SDK).
 - The iOS deployment target must be **15.0** or higher.
 - Real Liquid Glass renders on **iOS 26+**. On iOS 15–18 the same widgets use
@@ -25,11 +26,18 @@ glass thumb on sliders and switches, the press shimmer, and the floating tab bar
 - On non-iOS platforms (e.g. widget tests) the widgets render Cupertino
   fallbacks.
 
-Set the minimum iOS version in `ios/Podfile`:
+The plugin supports both Swift Package Manager (the default for new Flutter
+apps) and CocoaPods. New Flutter apps target iOS 13, so raise the minimum iOS
+version to 15.0:
 
-```ruby
-platform :ios, '15.0'
-```
+- **Swift Package Manager:** open `ios/Runner.xcworkspace` in Xcode, select the
+  Runner target and set *Minimum Deployments* to 15.0 (this sets
+  `IPHONEOS_DEPLOYMENT_TARGET = 15.0` in `ios/Runner.xcodeproj/project.pbxproj`).
+- **CocoaPods** (apps with an `ios/Podfile`): also set the platform there:
+
+  ```ruby
+  platform :ios, '15.0'
+  ```
 
 ## Usage
 
