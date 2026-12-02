@@ -148,6 +148,42 @@ void main() {
       expect(find.byType(RawImage), findsNothing);
       expect(find.byType(UiKitView), findsOneWidget);
     }, variant: _iOS);
+
+    testWidgets('tab bar sends asset icons', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          LiquidGlassTabBar(
+            currentIndex: 0,
+            onTap: (_) {},
+            items: const [
+              LiquidGlassTabItem(label: 'Home', systemImage: 'house'),
+              LiquidGlassTabItem(
+                label: 'Saved',
+                assetImage: 'assets/heart.png',
+                selectedAssetImage: 'assets/heart_fill.png',
+                tintAssetImage: false,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final items = (_nativeParams(tester)['items']! as List)
+          .cast<Map<String, Object?>>();
+      expect(items[0]['systemImage'], 'house');
+      expect(items[0]['assetImage'], isNull);
+      expect(items[1]['systemImage'], isNull);
+      expect(items[1]['assetImage'], 'assets/heart.png');
+      expect(items[1]['selectedAssetImage'], 'assets/heart_fill.png');
+      expect(items[1]['tintAssetImage'], isFalse);
+    }, variant: _iOS);
+  });
+
+  test('a tab item needs an icon', () {
+    expect(
+      () => LiquidGlassTabItem(label: 'Empty'),
+      throwsA(isA<AssertionError>()),
+    );
   });
 
   group('on other platforms', () {

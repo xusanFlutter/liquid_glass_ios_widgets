@@ -4,22 +4,50 @@ import 'native_glass_view.dart';
 import 'types.dart';
 
 /// One item of a [LiquidGlassTabBar].
+///
+/// The icon is either an SF Symbol ([systemImage]) or an image from the app's
+/// Flutter assets ([assetImage]). When both are given, the asset wins.
 class LiquidGlassTabItem {
   const LiquidGlassTabItem({
     required this.label,
-    required this.systemImage,
+    this.systemImage,
     this.selectedSystemImage,
+    this.assetImage,
+    this.selectedAssetImage,
+    this.tintAssetImage = true,
     this.badge,
     this.selectedEffect = LiquidGlassTabIconEffect.bounce,
-  });
+  }) : assert(
+         systemImage != null || assetImage != null,
+         'Give the tab an icon: systemImage or assetImage.',
+       );
 
   final String label;
 
   /// SF Symbols name, e.g. `'house'`.
-  final String systemImage;
+  final String? systemImage;
 
   /// SF Symbols name used when selected, e.g. `'house.fill'`.
   final String? selectedSystemImage;
+
+  /// Path of an image in the app's Flutter assets, e.g.
+  /// `'assets/icons/home.png'`, as listed under `flutter: assets:` in
+  /// `pubspec.yaml`. Package assets use `'packages/<package>/<path>'`.
+  ///
+  /// PNG, JPEG, HEIC and WebP work; SVG doesn't. Resolution variants in
+  /// `2.0x/` and `3.0x/` folders next to the file are picked up like in
+  /// Flutter. The image is scaled to fit the tab icon size
+  /// ([LiquidGlassTabBar.iconSize], or 25 points).
+  final String? assetImage;
+
+  /// Asset image used when selected; defaults to [assetImage].
+  final String? selectedAssetImage;
+
+  /// Whether the asset image is drawn as a template in the tab bar's colors
+  /// ([LiquidGlassTabBar.activeColor] and
+  /// [LiquidGlassTabBar.inactiveColor]), using only its alpha channel.
+  /// Set to false to keep a multicolored image's own colors.
+  final bool tintAssetImage;
 
   /// Badge text; null hides the badge.
   final String? badge;
@@ -31,6 +59,9 @@ class LiquidGlassTabItem {
     'label': label,
     'systemImage': systemImage,
     'selectedSystemImage': selectedSystemImage,
+    'assetImage': assetImage,
+    'selectedAssetImage': selectedAssetImage,
+    'tintAssetImage': tintAssetImage,
     'badge': badge,
     'selectedEffect': selectedEffect.name,
   };
@@ -58,7 +89,8 @@ class LiquidGlassTabBar extends StatefulWidget {
   final Color? activeColor;
   final Color? inactiveColor;
 
-  /// Point size of the SF Symbols; null keeps the system default.
+  /// Point size of the SF Symbols, and the size asset images are scaled to
+  /// fit; null keeps the system default (25 points for asset images).
   final double? iconSize;
 
   @override
@@ -90,16 +122,22 @@ class _LiquidGlassTabBarState extends State<LiquidGlassTabBar>
   @override
   Widget build(BuildContext context) {
     if (!isNativeGlassPlatform) {
+      final iconSize = widget.iconSize ?? 30;
       return CupertinoTabBar(
         currentIndex: widget.currentIndex,
         onTap: widget.onTap,
         activeColor: widget.activeColor,
         inactiveColor: widget.inactiveColor ?? CupertinoColors.inactiveGray,
-        iconSize: widget.iconSize ?? 30,
+        iconSize: iconSize,
         items: [
           for (final item in widget.items)
             BottomNavigationBarItem(
-              icon: const Icon(CupertinoIcons.circle),
+              icon: _fallbackIcon(item, item.assetImage, iconSize),
+              activeIcon: _fallbackIcon(
+                item,
+                item.selectedAssetImage ?? item.assetImage,
+                iconSize,
+              ),
               label: item.label,
             ),
         ],
@@ -111,5 +149,18 @@ class _LiquidGlassTabBarState extends State<LiquidGlassTabBar>
       height: intrinsicSize?.height ?? 62,
       child: buildNativeView(),
     );
+  }
+
+  /// Off iOS there are no SF Symbols, so only asset icons are shown.
+  static Widget _fallbackIcon(
+    LiquidGlassTabItem item,
+    String? asset,
+    double size,
+  ) {
+    if (asset == null) return const Icon(CupertinoIcons.circle);
+    final image = AssetImage(asset);
+    return item.tintAssetImage
+        ? ImageIcon(image, size: size)
+        : Image(image: image, width: size, height: size);
   }
 }

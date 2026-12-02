@@ -1,3 +1,13 @@
+## 0.5.0
+
+- Tabs can use images from the app's Flutter assets as icons:
+  `LiquidGlassTabItem.assetImage` and `selectedAssetImage`. Resolution
+  variants (`2.0x/`, `3.0x/`) are picked up, the image is scaled to fit
+  `iconSize`, and it's tinted like an SF Symbol unless `tintAssetImage` is
+  false. The non-iOS fallback shows asset icons too.
+- `LiquidGlassTabItem.systemImage` is now optional (nullable); each item
+  needs a `systemImage` or an `assetImage`.
+
 ## 0.4.0
 
 - A tab's icon now animates when the tab is selected. The default is a bounce.

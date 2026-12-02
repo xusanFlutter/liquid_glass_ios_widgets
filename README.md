@@ -109,6 +109,27 @@ A tab's icon animates when it's selected. The default is a bounce; set
 `selectedEffect` to `wiggle`, `rotate`, `scale`, `pulse`, `breathe` or `none`
 for each item.
 
+#### Custom icons from your assets
+
+Instead of an SF Symbol, a tab can show an image from your Flutter assets:
+
+```dart
+LiquidGlassTabItem(
+  label: 'Favorites',
+  assetImage: 'assets/icons/heart.png',
+  selectedAssetImage: 'assets/icons/heart_fill.png', // optional
+),
+```
+
+- List the files under `flutter: assets:` in `pubspec.yaml`, as for any
+  Flutter asset. Add `2.0x/` and `3.0x/` variants next to the file so the
+  icon stays sharp.
+- PNG, JPEG, HEIC and WebP work. SVG doesn't.
+- The image is scaled to fit `iconSize` (25 points by default).
+- By default only the image's alpha channel is used, and it's drawn in the
+  tab bar's `activeColor` / `inactiveColor`, like an SF Symbol. Set
+  `tintAssetImage: false` to keep a multicolored image's own colors.
+
 ### Checking for Liquid Glass support
 
 `LiquidGlass.isSupportLiquidGlass` is a synchronous `bool`. It's `true` on

@@ -60,25 +60,23 @@ final class GlassTabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDele
 
   private func apply(_ params: [String: Any]) {
     tabBar.applyInterfaceStyle(from: params)
-    let configuration = params.double("iconSize").map { UIImage.SymbolConfiguration(pointSize: CGFloat($0)) }
-    let symbol = { (name: String) in UIImage(systemName: name, withConfiguration: configuration) }
+    let iconSize = params.double("iconSize").map { CGFloat($0) }
     let itemParams = params.maps("items")
     selectedEffects = itemParams.map { $0.string("selectedEffect") ?? "bounce" }
 
     // Replacing the items replays the selection animation on the selected
     // item, so existing items are updated in place and only a change in the
     // number of items rebuilds them.
-    let iconSize = params.double("iconSize").map { "\($0)" } ?? ""
     if let current = tabBar.items, current.count == itemParams.count {
       for (index, (tabItem, item)) in zip(current, itemParams).enumerated() {
-        configure(tabItem, at: index, with: item, iconSize: iconSize, symbol: symbol)
+        configure(tabItem, at: index, with: item, iconSize: iconSize)
       }
     } else {
       imageKeys = Array(repeating: "", count: itemParams.count)
       let items = itemParams.enumerated().map { index, item -> UITabBarItem in
         let tabItem = UITabBarItem()
         tabItem.tag = index
-        configure(tabItem, at: index, with: item, iconSize: iconSize, symbol: symbol)
+        configure(tabItem, at: index, with: item, iconSize: iconSize)
         return tabItem
       }
       tabBar.setItems(items, animated: false)
@@ -103,21 +101,35 @@ final class GlassTabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDele
   }
 
   /// Sets only the properties that changed, so an unchanged item is left alone.
-  private func configure(
-    _ tabItem: UITabBarItem,
-    at index: Int,
-    with item: [String: Any],
-    iconSize: String,
-    symbol: (String) -> UIImage?
-  ) {
+  private func configure(_ tabItem: UITabBarItem, at index: Int, with item: [String: Any], iconSize: CGFloat?) {
+    let asset = item.string("assetImage")
+    let selectedAsset = item.string("selectedAssetImage") ?? asset
+    let tintAsset = item.bool("tintAssetImage") ?? true
     let systemImage = item.string("systemImage")
     let selectedSystemImage = item.string("selectedSystemImage") ?? systemImage
-    let key = [systemImage ?? "", selectedSystemImage ?? "", iconSize].joined(separator: "|")
-    if imageKeys[index] != key {
+    let key = [
+      asset ?? "", selectedAsset ?? "", "\(tintAsset)",
+      systemImage ?? "", selectedSystemImage ?? "", iconSize.map { "\($0)" } ?? "",
+    ].joined(separator: "|")
+    guard imageKeys[index] != key else { return configureText(tabItem, with: item) }
+
+    if let asset {
+      let load = { (name: String) in
+        TabIconAsset.image(named: name, pointSize: iconSize ?? TabIconAsset.defaultPointSize, tinted: tintAsset)
+      }
+      tabItem.image = load(asset)
+      tabItem.selectedImage = selectedAsset.flatMap(load) ?? tabItem.image
+    } else {
+      let configuration = iconSize.map { UIImage.SymbolConfiguration(pointSize: $0) }
+      let symbol = { (name: String) in UIImage(systemName: name, withConfiguration: configuration) }
       tabItem.image = systemImage.flatMap(symbol)
       tabItem.selectedImage = selectedSystemImage.flatMap(symbol)
-      imageKeys[index] = key
     }
+    imageKeys[index] = key
+    configureText(tabItem, with: item)
+  }
+
+  private func configureText(_ tabItem: UITabBarItem, with item: [String: Any]) {
     let title = item.string("label")
     if tabItem.title != title {
       tabItem.title = title
@@ -153,6 +165,53 @@ final class GlassTabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDele
     where imageView.image != nil && (imageView.image === item.image || imageView.image === item.selectedImage) {
       imageView.layer.add(animation, forKey: "liquidGlassTabIconEffect")
     }
+  }
+}
+
+/// Loads tab icons from the app's Flutter assets.
+enum TabIconAsset {
+  /// Apple's recommended size for custom tab bar icons.
+  static let defaultPointSize: CGFloat = 25
+
+  /// The asset scaled to fit a `pointSize` square, or nil (with a log) if it
+  /// can't be found or decoded.
+  static func image(named name: String, pointSize: CGFloat, tinted: Bool) -> UIImage? {
+    guard let source = load(name) else {
+      NSLog("liquid_glass_ios_widgets: tab icon asset '%@' not found or not a supported image", name)
+      return nil
+    }
+    let fit = min(pointSize / source.size.width, pointSize / source.size.height)
+    let size = CGSize(width: source.size.width * fit, height: source.size.height * fit)
+    let format = UIGraphicsImageRendererFormat.preferred()
+    format.opaque = false
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      source.draw(in: CGRect(origin: .zero, size: size))
+    }
+    return image.withRenderingMode(tinted ? .alwaysTemplate : .alwaysOriginal)
+  }
+
+  /// Picks the best resolution variant (`3.0x/`, `2.0x/`, then the file
+  /// itself), the way Flutter does.
+  private static func load(_ name: String) -> UIImage? {
+    let url = URL(fileURLWithPath: name)
+    let directory = url.deletingLastPathComponent().relativePath
+    let file = url.lastPathComponent
+    let screenScale = Int(UIScreen.main.scale.rounded())
+    var candidates: [(String, CGFloat)] = []
+    for scale in stride(from: max(screenScale, 1), through: 2, by: -1) {
+      let variant = directory == "." ? "\(scale).0x/\(file)" : "\(directory)/\(scale).0x/\(file)"
+      candidates.append((variant, CGFloat(scale)))
+    }
+    candidates.append((name, 1))
+    for (asset, scale) in candidates {
+      let key = FlutterDartProject.lookupKey(forAsset: asset)
+      guard let path = Bundle.main.path(forResource: key, ofType: nil),
+            let data = FileManager.default.contents(atPath: path),
+            let image = UIImage(data: data, scale: scale)
+      else { continue }
+      return image
+    }
+    return nil
   }
 }
 

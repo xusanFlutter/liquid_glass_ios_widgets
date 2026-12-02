@@ -46,7 +46,16 @@ class _GalleryPageState extends State<GalleryPage> {
           Positioned.fill(
             child: IndexedStack(
               index: _tab,
-              children: [const _ControlsTab(), const _GlassTab()],
+              children: const [
+                _ControlsTab(),
+                _GlassTab(),
+                Center(
+                  child: Text(
+                    'Favorites tab uses asset icons',
+                    style: TextStyle(color: Colors.white, fontSize: 18),
+                  ),
+                ),
+              ],
             ),
           ),
           Positioned(
@@ -69,6 +78,12 @@ class _GalleryPageState extends State<GalleryPage> {
                   selectedSystemImage: 'drop.fill',
                   badge: 'new',
                   selectedEffect: LiquidGlassTabIconEffect.wiggle,
+                ),
+                LiquidGlassTabItem(
+                  label: 'Favorites',
+                  assetImage: 'assets/icons/heart.png',
+                  selectedAssetImage: 'assets/icons/heart_fill.png',
+                  selectedEffect: LiquidGlassTabIconEffect.scale,
                 ),
               ],
             ),
