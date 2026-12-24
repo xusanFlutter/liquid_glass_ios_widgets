@@ -122,6 +122,9 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton>
   };
 
   @override
+  LiquidGlassShape get glassShape => widget.shape;
+
+  @override
   Iterable<String> get iconAssets => [?widget.assetImage];
 
   @override

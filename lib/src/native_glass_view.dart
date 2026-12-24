@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'asset_icon.dart';
+import 'types.dart';
 
 const _paramsEquality = DeepCollectionEquality();
 
@@ -33,6 +34,11 @@ bool get isNativeGlassPlatform =>
 /// a platform view every frame forces Flutter to re-composite it with extra
 /// overlay layers, which is what makes route transitions stutter; a snapshot
 /// is an ordinary Flutter image and animates at full frame rate.
+///
+/// A view that was just touched (the button that opened a sheet or a page) is
+/// still swollen when its snapshot is taken, and would stay so for as long as
+/// the route is covered. It fades into a second snapshot, taken as the touch
+/// began, instead.
 mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
   /// Last measured size per view type and parameters, so a new instance
   /// (e.g. the same tab bar on a freshly pushed page) starts at its real size
@@ -51,6 +57,27 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
   /// How far [_snapshot] extends past each edge of the native view, to keep
   /// the glass's shadow and press effect.
   double _snapshotMargin = 0;
+
+  /// The view as it was pressed, fading into [_snapshot].
+  ui.Image? _pressedSnapshot;
+
+  /// How long the native press animation needs after the finger is lifted.
+  static const _pressSettleDuration = Duration(milliseconds: 450);
+
+  /// Whether [_snapshot] is shown without the glass's shadow. See [glassShape].
+  bool _snapshotClipped = false;
+
+  /// How long a pressed snapshot takes to fade into the one at rest.
+  static const _releaseDuration = Duration(milliseconds: 250);
+
+  /// Whether the native view is touched or still animating after a touch.
+  bool _pressed = false;
+  Timer? _pressTimer;
+
+  /// The native view at rest, captured as the current touch began, and the
+  /// parameters it had.
+  Future<Map<String, Object?>?>? _restSnapshot;
+  Map<String, Object?>? _restParams;
 
   late AssetBundle _bundle;
   double _pixelRatio = 1;
@@ -83,6 +110,13 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
 
   /// The size, in points, that [iconAssets] are scaled to fit.
   double get assetIconSize => 0;
+
+  /// The shape of the glass, if it's known and fills the widget.
+  ///
+  /// Under a sheet or dialog, the snapshot is cut to it. The native shadow
+  /// falls outside the widget, where Flutter would clip it to the widget's
+  /// ancestors (e.g. a navigation bar), leaving a dark patch with a hard edge.
+  LiquidGlassShape? get glassShape => null;
 
   /// Called for every event sent by the native view.
   void handleEvent(String method, Object? arguments) {}
@@ -179,8 +213,10 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
   @override
   void dispose() {
     _watchRoute(null);
+    _pressTimer?.cancel();
     _channel?.setMethodCallHandler(null);
     _snapshot?.dispose();
+    _pressedSnapshot?.dispose();
     super.dispose();
   }
 
@@ -193,6 +229,13 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
     _nativeViewShown = true;
     final params = _nativeParams;
     final snapshot = _snapshot;
+    final clipper = switch (glassShape) {
+      final shape? when _snapshotClipped => _GlassClipper(
+        shape,
+        _snapshotMargin,
+      ),
+      _ => null,
+    };
     return Stack(
       fit: StackFit.expand,
       clipBehavior: Clip.none,
@@ -201,13 +244,18 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
         // hidden, it just isn't composited.
         Offstage(
           offstage: snapshot != null,
-          child: UiKitView(
-            viewType: 'liquid_glass_ios_widgets/$viewType',
-            creationParams: params,
-            creationParamsCodec: const StandardMessageCodec(),
-            gestureRecognizers: gestureRecognizers,
-            hitTestBehavior: hitTestBehavior,
-            onPlatformViewCreated: (id) => _onPlatformViewCreated(id, params),
+          child: Listener(
+            onPointerDown: _onPointerDown,
+            onPointerUp: _onPointerEnd,
+            onPointerCancel: _onPointerEnd,
+            child: UiKitView(
+              viewType: 'liquid_glass_ios_widgets/$viewType',
+              creationParams: params,
+              creationParamsCodec: const StandardMessageCodec(),
+              gestureRecognizers: gestureRecognizers,
+              hitTestBehavior: hitTestBehavior,
+              onPlatformViewCreated: (id) => _onPlatformViewCreated(id, params),
+            ),
           ),
         ),
         if (snapshot != null)
@@ -217,7 +265,26 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
             right: -_snapshotMargin,
             bottom: -_snapshotMargin,
             child: IgnorePointer(
-              child: RawImage(image: snapshot, fit: BoxFit.fill),
+              child: switch (_pressedSnapshot) {
+                final pressed? => TweenAnimationBuilder(
+                  tween: Tween<double>(begin: 0, end: 1),
+                  duration: _releaseDuration,
+                  curve: Curves.easeOut,
+                  builder: (context, progress, _) => CustomPaint(
+                    painter: _CrossfadePainter(
+                      pressed,
+                      snapshot,
+                      progress,
+                      clipper,
+                    ),
+                  ),
+                ),
+                null => ClipPath(
+                  clipper: clipper,
+                  clipBehavior: clipper == null ? Clip.none : Clip.antiAlias,
+                  child: RawImage(image: snapshot, fit: BoxFit.fill),
+                ),
+              },
             ),
           ),
       ],
@@ -237,6 +304,41 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
     if (mounted) _updateFrozen();
   }
 
+  void _onPointerDown(PointerDownEvent event) {
+    _pressTimer?.cancel();
+    // Touched again before settling: the view isn't at rest now, and the
+    // snapshot from the first touch is still there.
+    if (!_pressed) {
+      _restParams = _sentParams;
+      _restSnapshot = _requestSnapshot();
+    }
+    _pressed = true;
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    _pressTimer?.cancel();
+    _pressTimer = Timer(_pressSettleDuration, () {
+      _pressed = false;
+      // Takes the snapshot [_captureSnapshot] held back, if any.
+      _updateFrozen();
+      _restSnapshot = null;
+      _restParams = null;
+    });
+  }
+
+  /// Whether the route itself is animating, usually away.
+  bool get _routeIsMoving {
+    final animation = _route?.animation;
+    return animation != null && !animation.isCompleted;
+  }
+
+  /// Whether another page is moving over this one, as opposed to a sheet or
+  /// dialog, under which the page stays put.
+  bool get _routeIsPushedOver {
+    final secondary = _route?.secondaryAnimation;
+    return secondary != null && !secondary.isDismissed;
+  }
+
   /// Whether the route is on top and not animating.
   bool get _routeIsIdle {
     final route = _route;
@@ -254,9 +356,13 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
       _routeWasIdle = true;
       final snapshot = _snapshot;
       if (snapshot != null) {
-        setState(() => _snapshot = null);
+        final pressed = _pressedSnapshot;
+        setState(() => _snapshot = _pressedSnapshot = null);
         // Dispose once the native view is back on screen.
-        WidgetsBinding.instance.addPostFrameCallback((_) => snapshot.dispose());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          snapshot.dispose();
+          pressed?.dispose();
+        });
       }
     } else if (_routeWasIdle && _snapshot == null) {
       // A page still animating in has never been shown idle, so there is
@@ -265,26 +371,51 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// The native view's current pixels, or null if it can't be captured.
+  Future<Map<String, Object?>?> _requestSnapshot() async {
+    try {
+      return await _channel?.invokeMapMethod<String, Object?>('snapshot');
+    } on PlatformException {
+      return null;
+    }
+  }
+
   Future<void> _captureSnapshot() async {
-    final channel = _channel;
-    if (channel == null || _capturingSnapshot) return;
+    if (_channel == null || _capturingSnapshot) return;
     _capturingSnapshot = true;
     try {
-      final result = await channel.invokeMapMethod<String, Object?>('snapshot');
-      if (result == null || !mounted || _routeIsIdle || _snapshot != null) {
+      final current = await _requestSnapshot();
+      // A view leaving with its own page (a back button) keeps its pressed
+      // look; it's gone before the press would have played out.
+      Map<String, Object?>? rest;
+      if (_pressed && !_routeIsMoving) {
+        rest = await _restSnapshot;
+        // Outdated if the touch changed the view, e.g. its icon.
+        if (!_paramsEquality.equals(_restParams, _sentParams)) rest = null;
+        // Without it, the view stays live until the press has played out and
+        // [_pressTimer] calls this again. Not under a moving page though: the
+        // native shadow would be drawn on top of it.
+        if (rest == null && !_routeIsPushedOver) return;
+      }
+      // Without a snapshot the native view simply stays live.
+      if (current == null || !mounted || _routeIsIdle || _snapshot != null) {
         return;
       }
-      final image = await _decodePixels(result);
+      final (image, restImage) = await (
+        _decodePixels(current),
+        rest == null ? Future<ui.Image?>.value() : _decodePixels(rest),
+      ).wait;
       if (!mounted || _routeIsIdle || _snapshot != null) {
         image.dispose();
+        restImage?.dispose();
         return;
       }
       setState(() {
-        _snapshot = image;
-        _snapshotMargin = (result['margin'] as num?)?.toDouble() ?? 0;
+        _snapshot = restImage ?? image;
+        _pressedSnapshot = restImage == null ? null : image;
+        _snapshotClipped = !_routeIsMoving && !_routeIsPushedOver;
+        _snapshotMargin = (current['margin'] as num?)?.toDouble() ?? 0;
       });
-    } on PlatformException {
-      // No snapshot: the native view simply stays live.
     } finally {
       _capturingSnapshot = false;
     }
@@ -326,6 +457,73 @@ mixin NativeGlassViewMixin<T extends StatefulWidget> on State<T> {
     handleEvent(call.method, call.arguments);
     return null;
   }
+}
+
+/// Cuts a snapshot, which extends [margin] past the glass, to the glass.
+class _GlassClipper extends CustomClipper<Path> {
+  const _GlassClipper(this.shape, this.margin);
+
+  final LiquidGlassShape shape;
+  final double margin;
+
+  @override
+  Path getClip(Size size) {
+    final border = switch (shape.kind) {
+      'circle' => const CircleBorder(),
+      'rect' => RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.circular(shape.cornerRadius ?? 16),
+      ),
+      _ => const StadiumBorder(),
+    };
+    return border.getOuterPath((Offset.zero & size).deflate(margin));
+  }
+
+  @override
+  bool shouldReclip(_GlassClipper oldClipper) =>
+      shape != oldClipper.shape || margin != oldClipper.margin;
+}
+
+/// Fades [from] into [to], which is cut by [toClipper].
+///
+/// Adds the two up, as fading them separately would make the glass more
+/// see-through halfway.
+class _CrossfadePainter extends CustomPainter {
+  const _CrossfadePainter(this.from, this.to, this.progress, this.toClipper);
+
+  final ui.Image from;
+  final ui.Image to;
+  final double progress;
+  final _GlassClipper? toClipper;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    void draw(ui.Image image, double opacity, BlendMode blendMode) {
+      if (opacity == 0) return;
+      canvas.drawImageRect(
+        image,
+        Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+        bounds,
+        Paint()
+          ..color = Color.fromRGBO(0, 0, 0, opacity)
+          ..blendMode = blendMode
+          ..filterQuality = FilterQuality.medium,
+      );
+    }
+
+    canvas.saveLayer(bounds, Paint());
+    draw(from, 1 - progress, BlendMode.srcOver);
+    if (toClipper case final clipper?) canvas.clipPath(clipper.getClip(size));
+    draw(to, progress, BlendMode.plus);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_CrossfadePainter oldDelegate) =>
+      from != oldDelegate.from ||
+      to != oldDelegate.to ||
+      progress != oldDelegate.progress ||
+      toClipper != oldDelegate.toClipper;
 }
 
 /// Lets horizontal drags and taps reach the native view even inside vertical

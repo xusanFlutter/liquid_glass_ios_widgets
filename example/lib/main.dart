@@ -473,7 +473,24 @@ class _DetailPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
-      navigationBar: const CupertinoNavigationBar(middle: Text('Detail')),
+      navigationBar: CupertinoNavigationBar(
+        padding: const EdgeInsetsDirectional.symmetric(horizontal: 12),
+        leading: LiquidGlassButton.icon(
+          systemImage: 'chevron.left',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        middle: const Text('Detail'),
+        trailing: LiquidGlassButton.icon(
+          systemImage: 'ellipsis',
+          onPressed: () => showModalBottomSheet<void>(
+            context: context,
+            builder: (_) => const SizedBox(
+              height: 320,
+              child: Center(child: Text('Bottom sheet')),
+            ),
+          ),
+        ),
+      ),
       child: ListView.builder(
         itemCount: 40,
         itemBuilder: (context, index) =>

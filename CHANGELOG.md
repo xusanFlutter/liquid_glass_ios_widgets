@@ -1,3 +1,11 @@
+## 0.7.1
+
+- Fixed a glass button staying enlarged while the bottom sheet, dialog or page
+  it opened was showing, then jumping back to its size. It now shrinks back as
+  the route opens.
+- Fixed a dark patch around glass buttons and containers under a bottom sheet
+  or dialog, most visible in a navigation bar.
+
 ## 0.7.0
 
 - SVG icons: `LiquidGlassTabItem.assetImage` and `selectedAssetImage` accept

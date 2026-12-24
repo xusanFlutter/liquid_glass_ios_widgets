@@ -57,6 +57,9 @@ class _LiquidGlassContainerState extends State<LiquidGlassContainer>
   };
 
   @override
+  LiquidGlassShape get glassShape => widget.shape;
+
+  @override
   void handleEvent(String method, Object? arguments) {
     if (method == 'onTap') widget.onTap?.call();
   }

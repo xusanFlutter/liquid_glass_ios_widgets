@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,45 @@ Future<void> _loadSvgs(WidgetTester tester) async {
   await tester.runAsync(
     () => Future<void>.delayed(const Duration(milliseconds: 200)),
   );
+  await tester.pump();
+}
+
+/// Gives native views a channel that answers snapshot requests with a single
+/// pixel. Returns the methods called on it, as they come.
+List<String> _mockNativeViews(WidgetTester tester) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  final calls = <String>[];
+  messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+    call,
+  ) async {
+    if (call.method == 'create') {
+      final id = (call.arguments as Map)['id'] as int;
+      messenger.setMockMethodCallHandler(
+        MethodChannel('liquid_glass_ios_widgets/view_$id'),
+        (call) async {
+          calls.add(call.method);
+          if (call.method != 'snapshot') return null;
+          return {
+            'width': 1,
+            'height': 1,
+            'margin': 32.0,
+            'pixels': Uint8List.fromList([0, 0, 0, 255]),
+          };
+        },
+      );
+    }
+    return null;
+  });
+  return calls;
+}
+
+/// Lets a snapshot decode, which needs real async work.
+Future<void> _loadSnapshot(WidgetTester tester) async {
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 50)),
+  );
+  // One frame to receive the image, one to show it.
+  await tester.pump();
   await tester.pump();
 }
 
@@ -118,30 +158,7 @@ void main() {
     testWidgets('native view is swapped for a snapshot while covered', (
       tester,
     ) async {
-      final messenger = tester.binding.defaultBinaryMessenger;
-      final calls = <String>[];
-      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
-        call,
-      ) async {
-        if (call.method == 'create') {
-          final id = (call.arguments as Map)['id'] as int;
-          messenger.setMockMethodCallHandler(
-            MethodChannel('liquid_glass_ios_widgets/view_$id'),
-            (call) async {
-              calls.add(call.method);
-              if (call.method != 'snapshot') return null;
-              return {
-                'width': 1,
-                'height': 1,
-                'margin': 32.0,
-                'pixels': Uint8List.fromList([0, 0, 0, 255]),
-              };
-            },
-          );
-        }
-        return null;
-      });
-
+      final calls = _mockNativeViews(tester);
       final navigator = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
         CupertinoApp(
@@ -176,6 +193,115 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(RawImage), findsNothing);
       expect(find.byType(UiKitView), findsOneWidget);
+    }, variant: _iOS);
+
+    testWidgets('a pressed view fades into its look at rest', (tester) async {
+      final calls = _mockNativeViews(tester);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        CupertinoApp(
+          navigatorKey: navigator,
+          home: Center(
+            child: LiquidGlassButton(label: 'Go', onPressed: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final frozen = find.descendant(
+        of: find.byType(LiquidGlassButton),
+        matching: find.byType(CustomPaint),
+      );
+
+      await tester.tap(find.byType(UiKitView));
+      navigator.currentState!.push(
+        CupertinoModalPopupRoute<void>(builder: (_) => const SizedBox()),
+      );
+      await tester.pump();
+      await _loadSnapshot(tester);
+      expect(frozen, findsOneWidget);
+      // One as the touch began, one of the pressed view.
+      expect(calls.where((method) => method == 'snapshot'), hasLength(2));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(frozen, findsNothing);
+      expect(find.byType(UiKitView), findsOneWidget);
+    }, variant: _iOS);
+
+    testWidgets('a view changed by its press is frozen after the press', (
+      tester,
+    ) async {
+      _mockNativeViews(tester);
+      final navigator = GlobalKey<NavigatorState>();
+      final icon = ValueNotifier('plus');
+      addTearDown(icon.dispose);
+      await tester.pumpWidget(
+        CupertinoApp(
+          navigatorKey: navigator,
+          home: Center(
+            child: ValueListenableBuilder(
+              valueListenable: icon,
+              builder: (_, name, _) =>
+                  LiquidGlassButton.icon(systemImage: name, onPressed: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(UiKitView));
+      icon.value = 'xmark';
+      navigator.currentState!.push(
+        CupertinoModalPopupRoute<void>(builder: (_) => const SizedBox()),
+      );
+      await tester.pump();
+      await _loadSnapshot(tester);
+      expect(find.byType(UiKitView), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await _loadSnapshot(tester);
+      expect(find.byType(UiKitView), findsNothing);
+      expect(find.byType(RawImage), findsOneWidget);
+      // Cut to the button, without the shadow around it.
+      final clip = tester.renderObject<RenderClipPath>(
+        find.ancestor(
+          of: find.byType(RawImage),
+          matching: find.byType(ClipPath),
+        ),
+      );
+      expect(
+        clip.clipper!.getClip(clip.size).getBounds().size,
+        tester.getSize(find.byType(LiquidGlassButton)),
+      );
+    }, variant: _iOS);
+
+    testWidgets('a pressed view leaving with its page is frozen at once', (
+      tester,
+    ) async {
+      final calls = _mockNativeViews(tester);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        CupertinoApp(navigatorKey: navigator, home: const SizedBox()),
+      );
+      navigator.currentState!.push(
+        CupertinoPageRoute<void>(
+          builder: (_) => Center(
+            child: LiquidGlassButton(label: 'Back', onPressed: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(UiKitView));
+      navigator.currentState!.pop();
+      await tester.pump();
+      await _loadSnapshot(tester);
+      expect(find.byType(RawImage), findsOneWidget);
+      // One as the touch began, one of the pressed view.
+      expect(calls.where((method) => method == 'snapshot'), hasLength(2));
+      await tester.pumpAndSettle();
     }, variant: _iOS);
 
     testWidgets('tab bar sends asset icons', (tester) async {
